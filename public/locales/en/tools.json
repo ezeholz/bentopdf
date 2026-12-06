@@ -1066,7 +1066,7 @@
     "missingDataMessage": "Please upload both a PDF and a valid certificate.",
     "applyingSignature": "Applying digital signature...",
     "signingFailedTitle": "Signing Failed",
-    "chainFetchFailed": "Failed to fetch certificate chain. This may be due to network issues or the certificate proxy being unavailable. Please check your internet connection and try again. If the issue persists, contact support.",
+    "chainFetchFailed": "Could not fetch the certificate issuer chain. Check your internet connection and try again. FNMT certificates may require this chain; if you self-host BentoPDF, deploy and configure a CORS proxy (VITE_CORS_PROXY_URL) as described in the self-hosting documentation.",
     "failedToSignPdf": "Failed to sign PDF: {{message}}",
     "defaultSignatureText": "Digitally signed by {{signer}}\n{{date}}",
     "pageCount": "{{count}} pages",

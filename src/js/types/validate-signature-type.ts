@@ -49,6 +49,6 @@ export interface ValidateSignatureState {
   pdfFile: File | null;
   pdfBytes: Uint8Array | null;
   results: SignatureValidationResult[];
-  trustedCertFile: File | null;
-  trustedCert: forge.pki.Certificate | null;
+  trustedCertFiles: File[];
+  trustedCerts: forge.pki.Certificate[];
 }

@@ -11,8 +11,8 @@ const state: ValidateSignatureState = {
   pdfFile: null,
   pdfBytes: null,
   results: [],
-  trustedCertFile: null,
-  trustedCert: null,
+  trustedCertFiles: [],
+  trustedCerts: [],
 };
 
 function getElement<T extends HTMLElement>(id: string): T | null {
@@ -38,17 +38,6 @@ function resetState(): void {
 
   const customCertSection = getElement<HTMLDivElement>('custom-cert-section');
   if (customCertSection) customCertSection.classList.add('hidden');
-}
-
-function resetCertState(): void {
-  state.trustedCertFile = null;
-  state.trustedCert = null;
-
-  const certDisplayArea = getElement<HTMLDivElement>('cert-display-area');
-  if (certDisplayArea) certDisplayArea.innerHTML = '';
-
-  const certInput = getElement<HTMLInputElement>('cert-input');
-  if (certInput) certInput.value = '';
 }
 
 function initializePage(): void {
@@ -109,7 +98,7 @@ function initializePage(): void {
       certDropZone.classList.remove('bg-gray-700');
       const droppedFiles = e.dataTransfer?.files;
       if (droppedFiles && droppedFiles.length > 0) {
-        handleCertFile(droppedFiles[0]);
+        void handleCertFiles(Array.from(droppedFiles));
       }
     });
   }
@@ -188,17 +177,18 @@ function updatePdfDisplay(): void {
 function handleCertUpload(e: Event): void {
   const input = e.target as HTMLInputElement;
   if (input.files && input.files.length > 0) {
-    handleCertFile(input.files[0]);
+    void handleCertFiles(Array.from(input.files));
   }
 }
 
-async function handleCertFile(file: File): Promise<void> {
+async function handleCertFiles(files: File[]): Promise<void> {
   const validExtensions = ['.pem', '.crt', '.cer', '.der'];
-  const hasValidExtension = validExtensions.some((ext) =>
-    file.name.toLowerCase().endsWith(ext)
+  const invalidFile = files.find(
+    (file) =>
+      !validExtensions.some((ext) => file.name.toLowerCase().endsWith(ext))
   );
 
-  if (!hasValidExtension) {
+  if (invalidFile) {
     showAlert(
       'Invalid Certificate',
       'Please select a .pem, .crt, .cer, or .der certificate file.'
@@ -206,21 +196,33 @@ async function handleCertFile(file: File): Promise<void> {
     return;
   }
 
-  resetCertState();
-  state.trustedCertFile = file;
-
   try {
-    const content = await file.text();
+    const parsedCertificates = await Promise.all(
+      files.map(async (file) => {
+        const content = await file.text();
+        if (content.includes('-----BEGIN CERTIFICATE-----')) {
+          return forge.pki.certificateFromPem(content);
+        }
 
-    if (content.includes('-----BEGIN CERTIFICATE-----')) {
-      state.trustedCert = forge.pki.certificateFromPem(content);
-    } else {
-      const bytes = new Uint8Array(
-        (await readFileAsArrayBuffer(file)) as ArrayBuffer
+        const bytes = new Uint8Array(
+          (await readFileAsArrayBuffer(file)) as ArrayBuffer
+        );
+        const derString = Array.from(bytes, (byte) =>
+          String.fromCharCode(byte)
+        ).join('');
+        return forge.pki.certificateFromAsn1(forge.asn1.fromDer(derString));
+      })
+    );
+
+    for (let index = 0; index < parsedCertificates.length; index++) {
+      const fingerprint = forge.pki.certificateToPem(parsedCertificates[index]);
+      const duplicate = state.trustedCerts.some(
+        (certificate) => forge.pki.certificateToPem(certificate) === fingerprint
       );
-      const derString = String.fromCharCode.apply(null, Array.from(bytes));
-      const asn1 = forge.asn1.fromDer(derString);
-      state.trustedCert = forge.pki.certificateFromAsn1(asn1);
+      if (!duplicate) {
+        state.trustedCertFiles.push(files[index]);
+        state.trustedCerts.push(parsedCertificates[index]);
+      }
     }
 
     updateCertDisplay();
@@ -231,47 +233,48 @@ async function handleCertFile(file: File): Promise<void> {
   } catch (error) {
     console.error('Error parsing certificate:', error);
     showAlert('Invalid Certificate', 'Failed to parse the certificate file.');
-    resetCertState();
   }
 }
 
 function updateCertDisplay(): void {
   const certDisplayArea = getElement<HTMLDivElement>('cert-display-area');
-  if (!certDisplayArea || !state.trustedCertFile || !state.trustedCert) return;
+  if (!certDisplayArea) return;
 
   certDisplayArea.innerHTML = '';
+  state.trustedCertFiles.forEach((file, index) => {
+    const certDiv = document.createElement('div');
+    certDiv.className =
+      'flex items-center justify-between bg-gray-700 p-3 rounded-lg';
 
-  const certDiv = document.createElement('div');
-  certDiv.className =
-    'flex items-center justify-between bg-gray-700 p-3 rounded-lg';
+    const infoContainer = document.createElement('div');
+    infoContainer.className = 'flex flex-col flex-1 min-w-0';
 
-  const infoContainer = document.createElement('div');
-  infoContainer.className = 'flex flex-col flex-1 min-w-0';
+    const nameSpan = document.createElement('div');
+    nameSpan.className = 'truncate font-medium text-gray-200 text-sm mb-1';
 
-  const nameSpan = document.createElement('div');
-  nameSpan.className = 'truncate font-medium text-gray-200 text-sm mb-1';
+    const cn = state.trustedCerts[index].subject.getField('CN');
+    nameSpan.textContent = (cn?.value as string) || file.name;
 
-  const cn = state.trustedCert.subject.getField('CN');
-  nameSpan.textContent = (cn?.value as string) || state.trustedCertFile.name;
+    const metaSpan = document.createElement('div');
+    metaSpan.className = 'text-xs text-green-400';
+    metaSpan.innerHTML = `<i data-lucide="check-circle" class="inline w-3 h-3 mr-1"></i>${trHtml('Trusted certificate loaded')}`;
 
-  const metaSpan = document.createElement('div');
-  metaSpan.className = 'text-xs text-green-400';
-  metaSpan.innerHTML = `<i data-lucide="check-circle" class="inline w-3 h-3 mr-1"></i>${trHtml('Trusted certificate loaded')}`;
+    infoContainer.append(nameSpan, metaSpan);
 
-  infoContainer.append(nameSpan, metaSpan);
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'ml-4 text-red-400 hover:text-red-300 flex-shrink-0';
+    removeBtn.setAttribute('aria-label', trText('Remove trusted certificate'));
+    removeBtn.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i>';
+    removeBtn.onclick = async () => {
+      state.trustedCertFiles.splice(index, 1);
+      state.trustedCerts.splice(index, 1);
+      updateCertDisplay();
+      if (state.pdfBytes) await validateSignatures();
+    };
 
-  const removeBtn = document.createElement('button');
-  removeBtn.className = 'ml-4 text-red-400 hover:text-red-300 flex-shrink-0';
-  removeBtn.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i>';
-  removeBtn.onclick = async () => {
-    resetCertState();
-    if (state.pdfBytes) {
-      await validateSignatures();
-    }
-  };
-
-  certDiv.append(infoContainer, removeBtn);
-  certDisplayArea.appendChild(certDiv);
+    certDiv.append(infoContainer, removeBtn);
+    certDisplayArea.appendChild(certDiv);
+  });
   createIcons({ icons });
 }
 
@@ -283,7 +286,7 @@ async function validateSignatures(): Promise<void> {
   try {
     state.results = await validatePdfSignatures(
       state.pdfBytes,
-      state.trustedCert ?? undefined
+      state.trustedCerts.length ? state.trustedCerts : undefined
     );
     displayResults();
   } catch (error) {
@@ -325,9 +328,10 @@ function displayResults(): void {
   const validCount = state.results.filter(
     (r) => r.isValid && !r.isExpired && r.isTrusted
   ).length;
-  const trustVerified = state.trustedCert
-    ? state.results.filter((r) => r.isTrusted).length
-    : 0;
+  const trustVerified =
+    state.trustedCerts.length > 0
+      ? state.results.filter((r) => r.isTrusted).length
+      : 0;
 
   let summaryHtml = `
         <p class="text-gray-300">
@@ -338,11 +342,11 @@ function displayResults(): void {
         </p>
     `;
 
-  if (state.trustedCert) {
+  if (state.trustedCerts.length > 0) {
     summaryHtml += `
             <p class="text-xs text-gray-400 mt-1">
                 <i data-lucide="shield-check" class="inline w-3 h-3 mr-1"></i>
-                ${trHtml('Trust verification: {{trustVerified}}/{{length}} signatures verified against custom certificate', { trustVerified, length: state.results.length })}
+                ${trHtml('Trust verification: {{trustVerified}}/{{length}} signatures verified against uploaded CA certificate(s)', { trustVerified, length: state.results.length })}
             </p>
         `;
   }
@@ -422,7 +426,7 @@ function createSignatureCard(
   };
 
   let trustBadge = '';
-  if (state.trustedCert) {
+  if (state.trustedCerts.length > 0) {
     if (result.isTrusted) {
       trustBadge = `<span class="text-xs bg-green-900 text-green-300 px-2 py-1 rounded ml-2"><i data-lucide="shield-check" class="inline w-3 h-3 mr-1"></i>${trHtml('Trusted')}</span>`;
     } else {

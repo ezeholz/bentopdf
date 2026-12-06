@@ -55,7 +55,7 @@ function signContent(
 async function check(
   signer: Identity,
   bundle: forge.pki.Certificate[],
-  trusted: forge.pki.Certificate
+  trusted: forge.pki.Certificate | forge.pki.Certificate[]
 ) {
   const pdfBytes = new TextEncoder().encode('%PDF-1.7 signed content');
   const contents = signContent(pdfBytes, signer, bundle);
@@ -110,6 +110,16 @@ describe('validateSignature trust chain', () => {
       chainedEmployee,
       [chainedEmployee.cert, intermediate.cert],
       root.cert
+    );
+    expect(result.cryptoVerified).toBe(true);
+    expect(result.isTrusted).toBe(true);
+  });
+
+  it('builds a signer chain from multiple uploaded CA certificates', async () => {
+    const result = await check(
+      chainedEmployee,
+      [chainedEmployee.cert],
+      [root.cert, intermediate.cert]
     );
     expect(result.cryptoVerified).toBe(true);
     expect(result.isTrusted).toBe(true);

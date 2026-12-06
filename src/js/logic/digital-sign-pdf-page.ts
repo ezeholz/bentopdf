@@ -1,4 +1,5 @@
 import { createIcons, icons } from 'lucide';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { showAlert, showLoader, hideLoader } from '../ui.js';
 import {
   readFileAsArrayBuffer,
@@ -6,6 +7,7 @@ import {
   downloadFile,
 } from '../utils/helpers.js';
 import { loadPdfWithPasswordPrompt } from '../utils/password-prompt.js';
+import '../utils/setup-pdf-worker.js';
 import { sanitizeTranslationHtml } from '../utils/translation-html.js';
 import { t, trText, onPageReady } from '../i18n/i18n';
 import {
@@ -29,7 +31,16 @@ const state: DigitalSignState = {
   sigImageType: null,
 };
 
+let previewDocument: PDFDocumentProxy | null = null;
+let previewRenderVersion = 0;
+let selectedPageRenderVersion = 0;
+let pdfPreviewLoadVersion = 0;
+let previewPageWidth = 0;
+let previewPageHeight = 0;
+let selectedPageRenderQueue: Promise<void> = Promise.resolve();
+
 function resetState(): void {
+  disposePreviewDocument();
   state.pdfFile = null;
   state.pdfBytes = null;
   state.certFile = null;
@@ -66,6 +77,241 @@ function resetState(): void {
 
 function getElement<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
+}
+
+function disposePreviewDocument(): void {
+  previewRenderVersion++;
+  selectedPageRenderVersion++;
+  pdfPreviewLoadVersion++;
+  previewDocument?.destroy();
+  previewDocument = null;
+  previewPageWidth = 0;
+  previewPageHeight = 0;
+}
+
+function getPreviewPageIndex(): number {
+  const pageCount = previewDocument?.numPages ?? 1;
+  const pageSelect = getElement<HTMLSelectElement>('sig-page');
+  if (!pageSelect) return 0;
+
+  if (pageSelect.value === 'last') return pageCount - 1;
+  if (pageSelect.value === 'custom') {
+    const parsedPageNumber = Number(
+      getElement<HTMLInputElement>('sig-custom-page')?.value ?? 1
+    );
+    const pageNumber = Number.isFinite(parsedPageNumber)
+      ? parsedPageNumber
+      : 1;
+    return Math.max(0, Math.min(pageCount - 1, pageNumber - 1));
+  }
+  if (pageSelect.value === 'all') return 0;
+  return Math.max(0, Math.min(pageCount - 1, Number(pageSelect.value) || 0));
+}
+
+async function renderPageToCanvas(
+  page: PDFPageProxy,
+  canvas: HTMLCanvasElement,
+  maxWidth: number
+): Promise<{ width: number; height: number }> {
+  const pageViewport = page.getViewport({ scale: 1 });
+  const scale = Math.min(1, maxWidth / pageViewport.width);
+  const outputScale = Math.min(window.devicePixelRatio || 1, 2);
+  const viewport = page.getViewport({ scale: scale * outputScale });
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not render the PDF page preview.');
+
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  canvas.style.width = `${pageViewport.width * scale}px`;
+  canvas.style.height = `${pageViewport.height * scale}px`;
+  await page.render({ canvas, canvasContext: context, viewport }).promise;
+
+  return { width: pageViewport.width, height: pageViewport.height };
+}
+
+async function renderSignaturePreviews(): Promise<void> {
+  const preview = getElement<HTMLDivElement>('signature-page-preview');
+  const thumbnails = getElement<HTMLDivElement>('signature-page-thumbnails');
+  if (!preview || !thumbnails) return;
+
+  preview.classList.remove('hidden');
+  thumbnails.replaceChildren();
+
+  if (!previewDocument) {
+    thumbnails.textContent = t('common.loadingPageCount');
+    return;
+  }
+
+  const documentToRender = previewDocument;
+  const renderVersion = ++previewRenderVersion;
+  const customPage = getElement<HTMLInputElement>('sig-custom-page');
+  if (customPage) customPage.max = String(documentToRender.numPages);
+
+  try {
+    for (let pageNumber = 1; pageNumber <= documentToRender.numPages; pageNumber++) {
+      if (
+        renderVersion !== previewRenderVersion ||
+        documentToRender !== previewDocument
+      ) {
+        return;
+      }
+
+      const page = await documentToRender.getPage(pageNumber);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className =
+        'flex flex-col items-center gap-1 rounded border border-gray-600 p-1 text-xs text-gray-300 hover:border-indigo-400';
+      button.dataset.pageNumber = String(pageNumber);
+      button.setAttribute('aria-label', `Select page ${pageNumber}`);
+
+      const thumbnail = document.createElement('canvas');
+      await renderPageToCanvas(page, thumbnail, 100);
+      if (
+        renderVersion !== previewRenderVersion ||
+        documentToRender !== previewDocument
+      ) {
+        return;
+      }
+      button.appendChild(thumbnail);
+
+      const label = document.createElement('span');
+      label.textContent = String(pageNumber);
+      button.appendChild(label);
+
+      button.addEventListener('click', () => {
+        const pageSelect = getElement<HTMLSelectElement>('sig-page');
+        const customPage = getElement<HTMLInputElement>('sig-custom-page');
+        const customPageWrapper =
+          getElement<HTMLDivElement>('custom-page-wrapper');
+        if (pageSelect) pageSelect.value = 'custom';
+        if (customPage) {
+          customPage.value = String(pageNumber);
+          customPage.max = String(documentToRender.numPages);
+        }
+        customPageWrapper?.classList.remove('hidden');
+        void renderSelectedSignaturePreview();
+      });
+
+      thumbnails.appendChild(button);
+    }
+
+    await renderSelectedSignaturePreview();
+  } catch (error) {
+    if (renderVersion === previewRenderVersion) {
+      console.error('Failed to render signature placement preview:', error);
+      thumbnails.textContent = t('tools:digitalSignPdf.invalidFileMessage');
+    }
+  }
+}
+
+async function renderSelectedSignaturePreview(): Promise<void> {
+  const renderVersion = ++selectedPageRenderVersion;
+  selectedPageRenderQueue = selectedPageRenderQueue.then(async () => {
+    const canvas = getElement<HTMLCanvasElement>('signature-page-canvas');
+    const stage = getElement<HTMLDivElement>('signature-preview-stage');
+    const documentToRender = previewDocument;
+    if (
+      !canvas ||
+      !stage ||
+      !documentToRender ||
+      renderVersion !== selectedPageRenderVersion
+    ) {
+      return;
+    }
+
+    const pageNumber = getPreviewPageIndex() + 1;
+    try {
+      const page = await documentToRender.getPage(pageNumber);
+      const dimensions = await renderPageToCanvas(page, canvas, 520);
+      if (
+        renderVersion !== selectedPageRenderVersion ||
+        documentToRender !== previewDocument
+      ) {
+        return;
+      }
+
+      previewPageWidth = dimensions.width;
+      previewPageHeight = dimensions.height;
+
+      const currentPageButton = document.querySelector<HTMLButtonElement>(
+        `#signature-page-thumbnails button[data-page-number="${pageNumber}"]`
+      );
+      document
+        .querySelectorAll<HTMLButtonElement>(
+          '#signature-page-thumbnails button[data-page-number]'
+        )
+        .forEach((button) => {
+          button.classList.toggle(
+            'border-indigo-400',
+            button === currentPageButton
+          );
+          button.setAttribute(
+            'aria-pressed',
+            String(button === currentPageButton)
+          );
+        });
+
+      updatePlacementBox();
+    } catch (error) {
+      console.error('Failed to render selected signature page:', error);
+      const thumbnails = getElement<HTMLDivElement>(
+        'signature-page-thumbnails'
+      );
+      if (thumbnails) {
+        thumbnails.textContent = t('tools:digitalSignPdf.invalidFileMessage');
+      }
+    }
+  });
+  await selectedPageRenderQueue;
+}
+
+function updatePlacementBox(): void {
+  const placementBox = getElement<HTMLDivElement>('signature-placement-box');
+  if (!placementBox || previewPageWidth <= 0 || previewPageHeight <= 0) return;
+
+  const x = Number(getElement<HTMLInputElement>('sig-x')?.value ?? 25);
+  const y = Number(getElement<HTMLInputElement>('sig-y')?.value ?? 50);
+  const width = Number(getElement<HTMLInputElement>('sig-width')?.value ?? 150);
+  const height = Number(
+    getElement<HTMLInputElement>('sig-height')?.value ?? 70
+  );
+
+  placementBox.style.left = `${(x / previewPageWidth) * 100}%`;
+  placementBox.style.top = `${(y / previewPageHeight) * 100}%`;
+  placementBox.style.width = `${(width / previewPageWidth) * 100}%`;
+  placementBox.style.height = `${(height / previewPageHeight) * 100}%`;
+}
+
+function setSignaturePosition(x: number, y: number): void {
+  const width = Number(getElement<HTMLInputElement>('sig-width')?.value ?? 150);
+  const height = Number(
+    getElement<HTMLInputElement>('sig-height')?.value ?? 70
+  );
+  const xInput = getElement<HTMLInputElement>('sig-x');
+  const yInput = getElement<HTMLInputElement>('sig-y');
+
+  if (xInput) {
+    xInput.value = String(
+      Math.round(Math.max(0, Math.min(previewPageWidth - width, x)))
+    );
+  }
+  if (yInput) {
+    yInput.value = String(
+      Math.round(Math.max(0, Math.min(previewPageHeight - height, y)))
+    );
+  }
+  updatePlacementBox();
+}
+
+function placeSignatureAtPointer(clientX: number, clientY: number): void {
+  const canvas = getElement<HTMLCanvasElement>('signature-page-canvas');
+  if (!canvas || previewPageWidth <= 0 || previewPageHeight <= 0) return;
+
+  const rect = canvas.getBoundingClientRect();
+  setSignaturePosition(
+    ((clientX - rect.left) / rect.width) * previewPageWidth,
+    ((clientY - rect.top) / rect.height) * previewPageHeight
+  );
 }
 
 function initializePage(): void {
@@ -162,11 +408,18 @@ function initializePage(): void {
   const removeSigImage = getElement<HTMLButtonElement>('remove-sig-image');
   const enableSigText = getElement<HTMLInputElement>('enable-sig-text');
   const sigTextOptions = getElement<HTMLDivElement>('sig-text-options');
+  const customPageInput = getElement<HTMLInputElement>('sig-custom-page');
+  const signatureCanvas = getElement<HTMLCanvasElement>(
+    'signature-page-canvas'
+  );
+  const placementBox = getElement<HTMLDivElement>('signature-placement-box');
+  const previewStage = getElement<HTMLDivElement>('signature-preview-stage');
 
   if (enableVisibleSig && visibleSigOptions) {
     enableVisibleSig.addEventListener('change', () => {
       if (enableVisibleSig.checked) {
         visibleSigOptions.classList.remove('hidden');
+        void renderSignaturePreviews();
       } else {
         visibleSigOptions.classList.add('hidden');
       }
@@ -180,7 +433,62 @@ function initializePage(): void {
       } else {
         customPageWrapper.classList.add('hidden');
       }
+      void renderSelectedSignaturePreview();
     });
+  }
+
+  if (customPageInput) {
+    customPageInput.addEventListener('input', () => {
+      void renderSelectedSignaturePreview();
+    });
+  }
+
+  for (const id of ['sig-width', 'sig-height']) {
+    getElement<HTMLInputElement>(id)?.addEventListener(
+      'input',
+      updatePlacementBox
+    );
+  }
+
+  if (signatureCanvas) {
+    signatureCanvas.addEventListener('click', (event) => {
+      if (event.target === placementBox) return;
+      placeSignatureAtPointer(event.clientX, event.clientY);
+    });
+  }
+
+  if (placementBox && previewStage) {
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let initialX = 0;
+    let initialY = 0;
+
+    placementBox.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dragging = true;
+      dragStartX = event.clientX;
+      dragStartY = event.clientY;
+      initialX = Number(getElement<HTMLInputElement>('sig-x')?.value ?? 0);
+      initialY = Number(getElement<HTMLInputElement>('sig-y')?.value ?? 0);
+      placementBox.setPointerCapture(event.pointerId);
+    });
+
+    placementBox.addEventListener('pointermove', (event) => {
+      if (!dragging || previewPageWidth <= 0 || previewPageHeight <= 0) return;
+      const rect = previewStage.getBoundingClientRect();
+      const deltaX = ((event.clientX - dragStartX) / rect.width) * previewPageWidth;
+      const deltaY =
+        ((event.clientY - dragStartY) / rect.height) * previewPageHeight;
+      setSignaturePosition(initialX + deltaX, initialY + deltaY);
+    });
+
+    const stopDragging = () => {
+      dragging = false;
+    };
+    placementBox.addEventListener('pointerup', stopDragging);
+    placementBox.addEventListener('pointercancel', stopDragging);
   }
 
   if (sigImageInput) {
@@ -297,6 +605,7 @@ async function updatePdfDisplay(): Promise<void> {
   removeBtn.className = 'ml-4 text-red-400 hover:text-red-300 flex-shrink-0';
   removeBtn.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i>';
   removeBtn.onclick = () => {
+    disposePreviewDocument();
     state.pdfFile = null;
     state.pdfBytes = null;
     fileDisplayArea.innerHTML = '';
@@ -309,7 +618,14 @@ async function updatePdfDisplay(): Promise<void> {
   createIcons({ icons });
 
   if (state.pdfFile) {
-    const result = await loadPdfWithPasswordPrompt(state.pdfFile);
+    disposePreviewDocument();
+    const loadVersion = ++pdfPreviewLoadVersion;
+    const file = state.pdfFile;
+    const result = await loadPdfWithPasswordPrompt(file);
+    if (loadVersion !== pdfPreviewLoadVersion) {
+      result?.pdf.destroy();
+      return;
+    }
     if (!result) {
       state.pdfFile = null;
       state.pdfBytes = null;
@@ -320,6 +636,7 @@ async function updatePdfDisplay(): Promise<void> {
     }
     state.pdfFile = result.file;
     state.pdfBytes = new Uint8Array(result.bytes);
+    previewDocument = result.pdf;
     nameSpan.textContent = result.file.name;
     metaSpan.textContent = trText('{{size}} • {{numPages}}', {
       size: formatBytes(result.file.size),
@@ -327,7 +644,9 @@ async function updatePdfDisplay(): Promise<void> {
         count: result.pdf.numPages,
       }),
     });
-    result.pdf.destroy();
+    if (getElement<HTMLInputElement>('enable-visible-sig')?.checked) {
+      await renderSignaturePreviews();
+    }
   }
 }
 
@@ -526,6 +845,10 @@ function hideSignatureOptions(): void {
   if (signatureOptions) {
     signatureOptions.classList.add('hidden');
   }
+  const enableVisibleSig = getElement<HTMLInputElement>('enable-visible-sig');
+  if (enableVisibleSig) enableVisibleSig.checked = false;
+  const visibleSigOptions = getElement<HTMLDivElement>('visible-sig-options');
+  if (visibleSigOptions) visibleSigOptions.classList.add('hidden');
   const visibleSigSection = getElement<HTMLDivElement>(
     'visible-signature-section'
   );
@@ -663,7 +986,7 @@ async function processSignature(): Promise<void> {
       10
     );
     const sigY = parseInt(
-      getElement<HTMLInputElement>('sig-y')?.value ?? '700',
+      getElement<HTMLInputElement>('sig-y')?.value ?? '50',
       10
     );
     const sigWidth = parseInt(
@@ -677,32 +1000,24 @@ async function processSignature(): Promise<void> {
 
     const sigPageSelect = getElement<HTMLSelectElement>('sig-page');
     let sigPage: number | string = 0;
-    let numPages = 1;
-
-    if (state.pdfFile) {
+    if (!previewDocument && state.pdfFile) {
       const pageCountResult = await loadPdfWithPasswordPrompt(state.pdfFile);
       if (!pageCountResult) return;
       state.pdfFile = pageCountResult.file;
       state.pdfBytes = new Uint8Array(pageCountResult.bytes);
-      numPages = pageCountResult.pdf.numPages;
-      pageCountResult.pdf.destroy();
+      previewDocument = pageCountResult.pdf;
     }
 
     if (sigPageSelect) {
       if (sigPageSelect.value === 'last') {
-        sigPage = (numPages - 1).toString();
+        sigPage = (previewDocument?.numPages ?? 1) - 1;
       } else if (sigPageSelect.value === 'all') {
-        if (numPages === 1) {
-          sigPage = '0';
-        } else {
-          sigPage = `0-${numPages - 1}`;
-        }
-      } else if (sigPageSelect.value === 'custom') {
         sigPage =
-          parseInt(
-            getElement<HTMLInputElement>('sig-custom-page')?.value ?? '1',
-            10
-          ) - 1;
+          (previewDocument?.numPages ?? 1) === 1
+            ? 0
+            : `0-${(previewDocument?.numPages ?? 1) - 1}`;
+      } else if (sigPageSelect.value === 'custom') {
+        sigPage = getPreviewPageIndex();
       } else {
         sigPage = parseInt(sigPageSelect.value, 10);
       }

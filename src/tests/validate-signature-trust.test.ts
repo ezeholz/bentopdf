@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import forge from 'node-forge';
 import { validateSignature } from '@/js/logic/validate-signature-pdf';
+import { KNOWN_CA_CERTIFICATES } from '@/js/config/known-cas';
 
 interface Identity {
   cert: forge.pki.Certificate;
@@ -31,7 +32,8 @@ function makeIdentity(
 function signContent(
   content: Uint8Array,
   signer: Identity,
-  bundle: forge.pki.Certificate[]
+  bundle: forge.pki.Certificate[],
+  signerCertificate = signer.cert
 ): Uint8Array {
   const p7 = forge.pkcs7.createSignedData();
   p7.content = forge.util.createBuffer(
@@ -40,7 +42,7 @@ function signContent(
   for (const cert of bundle) p7.addCertificate(cert);
   p7.addSigner({
     key: signer.key,
-    certificate: signer.cert,
+    certificate: signerCertificate,
     digestAlgorithm: forge.pki.oids.sha256,
     authenticatedAttributes: [
       { type: forge.pki.oids.contentType, value: forge.pki.oids.data },
@@ -55,10 +57,11 @@ function signContent(
 async function check(
   signer: Identity,
   bundle: forge.pki.Certificate[],
-  trusted: forge.pki.Certificate | forge.pki.Certificate[]
+  trusted?: forge.pki.Certificate | forge.pki.Certificate[],
+  signerCertificate = signer.cert
 ) {
   const pdfBytes = new TextEncoder().encode('%PDF-1.7 signed content');
-  const contents = signContent(pdfBytes, signer, bundle);
+  const contents = signContent(pdfBytes, signer, bundle, signerCertificate);
   return validateSignature(
     {
       index: 0,
@@ -71,11 +74,25 @@ async function check(
 }
 
 describe('validateSignature trust chain', () => {
+  const [fnmtUsersCa, fnmtRootCa] = KNOWN_CA_CERTIFICATES;
   const root = makeIdentity('Company Root CA', true);
   const intermediate = makeIdentity('Company Issuing CA', true, root);
   const employee = makeIdentity('Real Employee', false, root);
   const chainedEmployee = makeIdentity('Chained Employee', false, intermediate);
   const attacker = makeIdentity('John Smith', false);
+
+  it('includes the verified FNMT Usuarios intermediate and root CA', () => {
+    expect(fnmtUsersCa.subject.getField('CN')?.value).toBe('AC FNMT Usuarios');
+    expect(fnmtRootCa.subject.getField('OU')?.value).toBe('AC RAIZ FNMT-RCM');
+    expect(fnmtRootCa.verify(fnmtUsersCa)).toBe(true);
+  });
+
+  it('recognizes bundled FNMT certificates without an uploaded trust anchor', async () => {
+    const result = await check(attacker, [fnmtUsersCa], undefined, fnmtUsersCa);
+    expect(result.isTrusted).toBe(true);
+    expect(result.cryptoVerified).toBe(false);
+    expect(result.isValid).toBe(false);
+  });
 
   it('does not trust a self-made signer bundled with an unrelated company certificate', async () => {
     const result = await check(

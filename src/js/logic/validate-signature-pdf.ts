@@ -3,6 +3,7 @@ import { SignatureValidationResult } from '@/types';
 import type { ExtractedSignatureWithError, PdfValueSpan } from '@/types';
 
 import { trText } from '../i18n/i18n.js';
+import { KNOWN_CA_CERTIFICATES } from '../config/known-cas.js';
 
 const INSECURE_DIGEST_OIDS = new Set<string>([
   '1.2.840.113549.2.5',
@@ -424,20 +425,23 @@ export async function validateSignature(
 
     result.isSelfSigned = signerCert.isIssuer(signerCert);
 
-    // Check trust against provided certificate (cryptographic, not name/serial match)
-    if (trustedCert) {
-      try {
-        const trustedCerts = Array.isArray(trustedCert)
-          ? trustedCert
-          : [trustedCert];
-        result.isTrusted = chainsToTrustedCert(
-          signerCert,
-          certificates,
-          trustedCerts
-        );
-      } catch {
-        result.isTrusted = false;
-      }
+    // Check trust against known and provided certificates, not name or serial.
+    try {
+      const trustedCerts = [
+        ...KNOWN_CA_CERTIFICATES,
+        ...(trustedCert
+          ? Array.isArray(trustedCert)
+            ? trustedCert
+            : [trustedCert]
+          : []),
+      ];
+      result.isTrusted = chainsToTrustedCert(
+        signerCert,
+        certificates,
+        trustedCerts
+      );
+    } catch {
+      result.isTrusted = false;
     }
 
     const signerInfoFields = extractSignerInfoFields(p7);

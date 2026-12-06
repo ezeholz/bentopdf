@@ -328,10 +328,7 @@ function displayResults(): void {
   const validCount = state.results.filter(
     (r) => r.isValid && !r.isExpired && r.isTrusted
   ).length;
-  const trustVerified =
-    state.trustedCerts.length > 0
-      ? state.results.filter((r) => r.isTrusted).length
-      : 0;
+  const trustVerified = state.results.filter((r) => r.isTrusted).length;
 
   let summaryHtml = `
         <p class="text-gray-300">
@@ -342,14 +339,12 @@ function displayResults(): void {
         </p>
     `;
 
-  if (state.trustedCerts.length > 0) {
-    summaryHtml += `
+  summaryHtml += `
             <p class="text-xs text-gray-400 mt-1">
                 <i data-lucide="shield-check" class="inline w-3 h-3 mr-1"></i>
-                ${trHtml('Trust verification: {{trustVerified}}/{{length}} signatures verified against uploaded CA certificate(s)', { trustVerified, length: state.results.length })}
+                ${trHtml('Trust verification: {{trustVerified}}/{{length}} signatures verified against known or uploaded CA certificates', { trustVerified, length: state.results.length })}
             </p>
         `;
-  }
 
   summaryDiv.innerHTML = summaryHtml;
   resultsContainer.appendChild(summaryDiv);
@@ -425,14 +420,9 @@ function createSignatureCard(
     });
   };
 
-  let trustBadge = '';
-  if (state.trustedCerts.length > 0) {
-    if (result.isTrusted) {
-      trustBadge = `<span class="text-xs bg-green-900 text-green-300 px-2 py-1 rounded ml-2"><i data-lucide="shield-check" class="inline w-3 h-3 mr-1"></i>${trHtml('Trusted')}</span>`;
-    } else {
-      trustBadge = `<span class="text-xs bg-gray-600 text-gray-300 px-2 py-1 rounded ml-2"><i data-lucide="shield-x" class="inline w-3 h-3 mr-1"></i>${trHtml('Not in trust chain')}</span>`;
-    }
-  }
+  const trustBadge = result.isTrusted
+    ? `<span class="text-xs bg-green-900 text-green-300 px-2 py-1 rounded ml-2"><i data-lucide="shield-check" class="inline w-3 h-3 mr-1"></i>${trHtml('Trusted')}</span>`
+    : `<span class="text-xs bg-gray-600 text-gray-300 px-2 py-1 rounded ml-2"><i data-lucide="shield-x" class="inline w-3 h-3 mr-1"></i>${trHtml('Not in trust chain')}</span>`;
 
   card.innerHTML = `
         <div class="flex items-start justify-between mb-4">

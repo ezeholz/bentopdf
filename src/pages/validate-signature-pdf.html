@@ -171,11 +171,12 @@
             </h2>
           </div>
           <p class="text-xs text-gray-500">
-            Upload one or more trusted X.509 certificates. To validate an FNMT
-            certificate, select both the FNMT Usuarios CA and its root CA.
+            FNMT Usuarios certificates are checked against the included FNMT CA
+            chain automatically. Upload additional trusted X.509 certificates to
+            validate signatures from other certificate authorities.
           </p>
           <div class="text-xs text-gray-400">
-            FNMT CA downloads:
+            Included FNMT CA certificates:
             <a
               href="https://www.cert.fnmt.es/certs/ACUSU.crt"
               target="_blank"
@@ -406,12 +407,11 @@
             <i data-lucide="plus" class="faq-d-icon"></i>
           </summary>
           <p class="faq-d-a">
-            The tool has no built-in list of certificate authorities, so on its
-            own it can confirm the signature is intact but not who is behind the
-            certificate. Upload your organization's root or intermediate
-            certificate as a .pem, .crt, .cer, or .der file and validation
-            reruns: signatures whose certificate matches it or chains back to it
-            get a Trusted badge, and the summary counts those as valid.
+            The tool includes the FNMT Usuarios CA chain and automatically
+            checks signatures against it. For other certificate authorities,
+            upload your organization's root or intermediate certificate as a
+            .pem, .crt, .cer, or .der file. Signatures whose certificate matches
+            a known or uploaded CA, or chains back to one, get a Trusted badge.
           </p>
         </details>
         <details class="faq-d">

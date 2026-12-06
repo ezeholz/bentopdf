@@ -12,7 +12,7 @@ Upload a signed PDF and this tool extracts every digital signature, identifies t
 1. Upload a signed PDF file. Validation starts automatically.
 2. The tool displays a summary: number of signatures found, how many are valid.
 3. Each signature gets a detailed card showing signer name, issuer, dates, and status.
-4. Optionally upload one or more **trusted certificates** (.pem, .crt, .cer, .der) to verify the signature against a trust anchor. Re-validation runs automatically. For FNMT-issued certificates, load both the **AC FNMT Usuarios** intermediate and **AC Raiz FNMT-RCM** root CA.
+4. FNMT-issued certificates are checked against the bundled **AC FNMT Usuarios** intermediate and **AC Raiz FNMT-RCM** root CA automatically. Optionally upload one or more additional **trusted certificates** (.pem, .crt, .cer, .der) to verify signatures from other certificate authorities; re-validation runs automatically.
 
 ## What Gets Checked
 
@@ -24,7 +24,7 @@ The tool extracts PKCS#7 signature objects from the PDF, decodes the ASN.1 struc
 
 - **Expiration**: Is the certificate currently within its valid date range?
 - **Self-signed detection**: Is the certificate its own issuer?
-- **Trust chain**: When a trusted certificate is provided, does the signer's certificate chain back to it?
+- **Trust chain**: Does the signer's certificate chain back to a bundled FNMT CA or a trusted certificate you uploaded?
 
 ### Cryptographic Verification
 
@@ -67,7 +67,7 @@ Each signature card shows:
 - **Reason**: Why the document was signed (if provided)
 - **Location**: Where it was signed (if provided)
 - **Coverage Status**: Full or Partial
-- **Trust Badge**: Trusted or Not in trust chain (only when a custom certificate is provided)
+- **Trust Badge**: Trusted or Not in trust chain, checked against the bundled FNMT CAs and any custom certificates you provide
 
 ### Technical Details
 
@@ -90,7 +90,7 @@ Expand the technical details section for:
 
 - A self-signed certificate does not mean the signature is invalid -- it means the signer's identity cannot be verified through a trusted third party. This is common for internal documents.
 - Partial coverage does not always indicate tampering. Many PDF workflows add incremental updates (like a second signature) that create partial coverage.
-- Upload your organization's root or intermediate certificate as the trusted certificate to get trust chain verification.
+- FNMT-issued certificates are checked against the bundled FNMT CA chain automatically. Upload your organization's root or intermediate certificate for trust-chain verification with other issuers.
 
 ## Related Tools
 

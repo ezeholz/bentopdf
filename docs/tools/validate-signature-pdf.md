@@ -12,7 +12,7 @@ Upload a signed PDF and this tool extracts every digital signature, identifies t
 1. Upload a signed PDF file. Validation starts automatically.
 2. The tool displays a summary: number of signatures found, how many are valid.
 3. Each signature gets a detailed card showing signer name, issuer, dates, and status.
-4. Optionally upload a **trusted certificate** (.pem, .crt, .cer, .der) to verify the signature against a specific trust anchor. Re-validation runs automatically.
+4. Optionally upload one or more **trusted certificates** (.pem, .crt, .cer, .der) to verify the signature against a trust anchor. Re-validation runs automatically. For FNMT-issued certificates, load both the **AC FNMT Usuarios** intermediate and **AC Raiz FNMT-RCM** root CA.
 
 ## What Gets Checked
 

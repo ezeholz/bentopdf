@@ -1066,7 +1066,7 @@
     "missingDataMessage": "Por favor sube un PDF y un certificado válido.",
     "applyingSignature": "Aplicando firma digital...",
     "signingFailedTitle": "Error al firmar",
-    "chainFetchFailed": "No se pudo obtener la cadena de certificados. Esto puede deberse a problemas de red o a que el proxy de certificados no está disponible. Comprueba tu conexión a Internet e inténtalo de nuevo. Si el problema persiste, contacta con soporte.",
+    "chainFetchFailed": "No se pudo obtener la cadena de certificados emisores. Comprueba tu conexión a Internet e inténtalo de nuevo. Los certificados FNMT pueden necesitar esta cadena; si alojas BentoPDF, despliega y configura un proxy CORS (VITE_CORS_PROXY_URL) como se describe en la documentación de autoalojamiento.",
     "failedToSignPdf": "No se pudo firmar el PDF: {{message}}",
     "defaultSignatureText": "Firmado digitalmente por {{signer}}\n{{date}}",
     "pageCount": "{{count}} páginas",

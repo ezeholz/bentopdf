@@ -171,9 +171,27 @@
             </h2>
           </div>
           <p class="text-xs text-gray-500">
-            Upload a trusted X.509 certificate to validate against a custom
-            trust source.
+            Upload one or more trusted X.509 certificates. To validate an FNMT
+            certificate, select both the FNMT Usuarios CA and its root CA.
           </p>
+          <div class="text-xs text-gray-400">
+            FNMT CA downloads:
+            <a
+              href="https://www.cert.fnmt.es/certs/ACUSU.crt"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-indigo-300 hover:text-indigo-400"
+              >AC FNMT Usuarios</a
+            >
+            ·
+            <a
+              href="https://www.cert.fnmt.es/certs/ACRAIZFNMTRCM.crt"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-indigo-300 hover:text-indigo-400"
+              >AC Raiz FNMT-RCM SHA256</a
+            >
+          </div>
           <div
             id="cert-drop-zone"
             class="relative flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-gray-600 rounded-xl cursor-pointer bg-gray-900 hover:bg-gray-700 transition-colors duration-300"
@@ -181,7 +199,7 @@
             <div class="flex flex-col items-center justify-center py-2">
               <i data-lucide="shield" class="w-6 h-6 mb-1 text-gray-400"></i>
               <p class="text-xs text-gray-400">
-                Upload certificate (.pem, .crt, .cer)
+                Upload CA certificates (.pem, .crt, .cer)
               </p>
             </div>
             <input
@@ -189,6 +207,7 @@
               type="file"
               class="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
               accept=".pem,.crt,.cer,.der"
+              multiple
             />
           </div>
           <div id="cert-display-area" class="space-y-2"></div>

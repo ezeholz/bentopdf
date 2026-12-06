@@ -331,7 +331,7 @@ function getDerObjectLength(bytes: Uint8Array): number | null {
 export async function validateSignature(
   signature: ExtractedSignatureWithError,
   pdfBytes: Uint8Array,
-  trustedCert?: forge.pki.Certificate
+  trustedCert?: forge.pki.Certificate | forge.pki.Certificate[]
 ): Promise<SignatureValidationResult> {
   const result: SignatureValidationResult = {
     signatureIndex: signature.index,
@@ -427,10 +427,13 @@ export async function validateSignature(
     // Check trust against provided certificate (cryptographic, not name/serial match)
     if (trustedCert) {
       try {
+        const trustedCerts = Array.isArray(trustedCert)
+          ? trustedCert
+          : [trustedCert];
         result.isTrusted = chainsToTrustedCert(
           signerCert,
           certificates,
-          trustedCert
+          trustedCerts
         );
       } catch {
         result.isTrusted = false;
@@ -586,21 +589,29 @@ function isCertificateAuthority(cert: forge.pki.Certificate): boolean {
 function chainsToTrustedCert(
   signerCert: forge.pki.Certificate,
   certificates: forge.pki.Certificate[],
-  trustedCert: forge.pki.Certificate
+  trustedCerts: readonly forge.pki.Certificate[]
 ): boolean {
-  const trustedPem = forge.pki.certificateToPem(trustedCert);
+  const trustedPems = new Set(
+    trustedCerts.map((cert) => forge.pki.certificateToPem(cert))
+  );
+  const chainCertificates = [...certificates, ...trustedCerts];
   const visited = new Set<string>();
   let current = signerCert;
 
   for (let depth = 0; depth < 10; depth++) {
     const currentPem = forge.pki.certificateToPem(current);
-    if (currentPem === trustedPem || isIssuedBy(trustedCert, current)) {
+    if (
+      trustedPems.has(currentPem) ||
+      trustedCerts.some(
+        (cert) => isCertificateAuthority(cert) && isIssuedBy(cert, current)
+      )
+    ) {
       return true;
     }
     if (visited.has(currentPem)) return false;
     visited.add(currentPem);
 
-    const parent = certificates.find(
+    const parent = chainCertificates.find(
       (cert) => isCertificateAuthority(cert) && isIssuedBy(cert, current)
     );
     if (!parent) return false;
@@ -611,7 +622,7 @@ function chainsToTrustedCert(
 
 export async function validatePdfSignatures(
   pdfBytes: Uint8Array,
-  trustedCert?: forge.pki.Certificate
+  trustedCert?: forge.pki.Certificate | forge.pki.Certificate[]
 ): Promise<SignatureValidationResult[]> {
   const signatures = extractSignatures(pdfBytes);
   return Promise.all(
